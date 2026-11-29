@@ -1,8 +1,11 @@
+import datetime
 import hashlib
 import json
 import logging
+import posixpath
 import re
 from html import unescape
+from pathlib import PurePath
 
 from django.conf import settings
 from django.core.cache import cache
@@ -41,6 +44,17 @@ _JSON_LD_HTML_ESCAPES = {
     ord("<"): "\\u003C",
     ord("&"): "\\u0026",
 }
+
+
+def post_image_upload_to(instance, filename):
+    """Resolve `settings.UPLOAD_TO` at upload time so host settings never trigger migrations."""
+    upload_to = getattr(settings, "UPLOAD_TO", "kioblog")
+    if callable(upload_to):
+        return upload_to(instance, filename)
+    if isinstance(upload_to, PurePath):
+        upload_to = upload_to.as_posix()
+    dirname = datetime.datetime.now().strftime(str(upload_to or ""))
+    return posixpath.join(dirname, filename)
 
 
 class Category(models.Model):
@@ -102,7 +116,7 @@ class Post(models.Model):
     # raises MultipleObjectsReturned - uncaught, a 500 - if two posts share
     # one. See migration 0007 for how this is retrofitted onto existing data.
     slug = models.SlugField(max_length=200, unique=True)
-    image = models.FileField(upload_to=settings.UPLOAD_TO, null=True)
+    image = models.FileField(upload_to=post_image_upload_to, null=True)
     draft = models.BooleanField(default=False)
     tags = models.ManyToManyField(Tag, blank=True, related_name="posts")
     excerpt = models.TextField(blank=True)

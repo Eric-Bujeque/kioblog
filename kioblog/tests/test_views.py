@@ -3,9 +3,11 @@ import re
 import secrets
 
 from django.contrib.auth.models import User
+from django.http import Http404
+from django.test import RequestFactory
 from django.urls import reverse
 
-from kioblog import models
+from kioblog import models, views
 from kioblog.tests import base
 
 
@@ -143,3 +145,62 @@ class KioblogViews(base.BaseTestCase):
         response = self.client.get(reverse("kioblog-search"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context_data["count"], 0)
+
+    def test_draft_post_returns_404_for_anonymous_user(self) -> None:
+        draft = models.Post.objects.create(
+            title="Secret Draft",
+            content="Unpublished body",
+            user=self.user,
+            category=self.category,
+            slug="secret-draft",
+            draft=True,
+        )
+        response = self.client.get(reverse("kioblog-post", kwargs={"slug": draft.slug}))
+        self.assertEqual(response.status_code, 404)
+
+    def test_draft_post_returns_404_for_non_staff_user(self) -> None:
+        draft = models.Post.objects.create(
+            title="Secret Draft",
+            content="Unpublished body",
+            user=self.user,
+            category=self.category,
+            slug="secret-draft-non-staff",
+            draft=True,
+        )
+        User.objects.create_user(username="regularuser", password="pass", is_staff=False)
+        self.client.login(username="regularuser", password="pass")
+        response = self.client.get(reverse("kioblog-post", kwargs={"slug": draft.slug}))
+        self.assertEqual(response.status_code, 404)
+
+    def test_draft_post_returns_404_for_inactive_staff_user(self) -> None:
+        draft = models.Post.objects.create(
+            title="Secret Draft",
+            content="Unpublished body",
+            user=self.user,
+            category=self.category,
+            slug="secret-draft-inactive-staff",
+            draft=True,
+        )
+        inactive_staff = User.objects.create_user(
+            username="inactivestaff", password="pass", is_staff=True, is_active=False
+        )
+        request = RequestFactory().get(reverse("kioblog-post", kwargs={"slug": draft.slug}))
+        request.user = inactive_staff
+        with self.assertRaises(Http404):
+            views.PostView.as_view()(request, slug=draft.slug)
+
+    def test_draft_post_returns_200_for_staff_user(self) -> None:
+        draft = models.Post.objects.create(
+            title="Secret Draft",
+            content="Unpublished body",
+            user=self.user,
+            category=self.category,
+            slug="secret-draft-staff",
+            draft=True,
+        )
+        User.objects.create_user(username="staffviewer", password="pass", is_staff=True)
+        self.client.login(username="staffviewer", password="pass")
+        response = self.client.get(reverse("kioblog-post", kwargs={"slug": draft.slug}))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context_data["post"], draft)
+        self.assertIn(draft.content, response.content.decode())

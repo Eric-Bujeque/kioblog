@@ -75,6 +75,13 @@ class PostView(generic.DetailView):
     template_name = "kioblog/post.html"
     model = models.Post
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = getattr(self.request, "user", None)
+        if not (user and getattr(user, "is_active", False) and getattr(user, "is_staff", False)):
+            queryset = queryset.filter(draft=False)
+        return queryset
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         post = self.object
