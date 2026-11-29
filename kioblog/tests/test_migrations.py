@@ -20,13 +20,17 @@ migration state like this one.
 import contextlib
 import importlib
 import io
+import subprocess
+import sys
 from unittest.mock import MagicMock
 
+from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from django.test import SimpleTestCase, TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
+from kioblog import models
 from kioblog.slugs import deduplicate_slugs
 
 
@@ -628,3 +632,60 @@ class RefuseIfCommentsExistUsingParameterTests(SimpleTestCase):
         module.refuse_if_comments_exist(fake_apps, fake_schema_editor)
 
         fake_manager.using.assert_called_once_with("replica")
+
+
+class MigrationConsistencyTests(TestCase):
+    def test_post_image_deconstructs_to_callable(self) -> None:
+        _, _, _, kwargs = models.Post._meta.get_field("image").deconstruct()
+        self.assertIs(kwargs["upload_to"], models.post_image_upload_to)
+
+    def test_no_pending_migrations_with_default_upload_to(self) -> None:
+        out = io.StringIO()
+        err = io.StringIO()
+        call_command("makemigrations", "kioblog", "--check", "--dry-run", stdout=out, stderr=err)
+        self.assertEqual(err.getvalue(), "")
+
+    @override_settings(UPLOAD_TO="otro_valor")
+    def test_no_pending_migrations_with_custom_upload_to(self) -> None:
+        out = io.StringIO()
+        err = io.StringIO()
+        call_command("makemigrations", "kioblog", "--check", "--dry-run", stdout=out, stderr=err)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_no_pending_migrations_when_host_sets_upload_to_before_import(self) -> None:
+        script = (
+            "import django; "
+            "from django.conf import settings; "
+            "from kioblogdev import settings as dev_settings; "
+            "cfg = {k: getattr(dev_settings, k) for k in dir(dev_settings) if k.isupper()}; "
+            "cfg['UPLOAD_TO'] = 'otro_valor'; "
+            "settings.configure(**cfg); "
+            "django.setup(); "
+            "from django.core.management import call_command; "
+            "call_command('makemigrations', 'kioblog', '--check', '--dry-run')"
+        )
+        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
+
+    def test_page_table_is_not_present(self) -> None:
+        self.assertNotIn("kioblog_page", connection.introspection.table_names())
+
+
+class DeletePageMigrationTests(TransactionTestCase):
+    migrate_from = ("kioblog", "0011_delete_comment")
+    migrate_to = ("kioblog", "0012_delete_page_and_post_image_upload_to")
+
+    def tearDown(self) -> None:
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate(executor.loader.graph.leaf_nodes())
+
+    def test_migration_0012_drops_page_table(self) -> None:
+        executor = MigrationExecutor(connection)
+        executor.migrate([self.migrate_from])
+        self.assertIn("kioblog_page", connection.introspection.table_names())
+
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        executor.migrate([self.migrate_to])
+        self.assertNotIn("kioblog_page", connection.introspection.table_names())

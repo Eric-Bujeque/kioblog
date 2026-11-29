@@ -1,6 +1,12 @@
+import datetime
 import json
+import os
+from pathlib import PurePath
+from unittest import mock
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.test import override_settings
 from django.utils import timezone
 
 from kioblog import models
@@ -452,3 +458,37 @@ class KioblogModels(base.BaseTestCase):
 
         self.post.refresh_from_db()
         self.assertEqual(self.post.updated, backdated)
+
+    def test_post_image_upload_to_resolves_setting_dynamically(self) -> None:
+        with override_settings(UPLOAD_TO="regalame"):
+            self.assertEqual(models.post_image_upload_to(self.post, "cover.png"), "regalame/cover.png")
+
+        with override_settings(UPLOAD_TO="other/"):
+            self.assertEqual(models.post_image_upload_to(self.post, "cover.png"), "other/cover.png")
+
+        with override_settings(UPLOAD_TO=""):
+            self.assertEqual(models.post_image_upload_to(self.post, "cover.png"), "cover.png")
+
+        with override_settings(UPLOAD_TO=PurePath("blog", "covers")):
+            self.assertEqual(models.post_image_upload_to(self.post, "cover.png"), "blog/covers/cover.png")
+
+        with override_settings(UPLOAD_TO=lambda instance, filename: f"custom/{instance.slug}/{filename}"):
+            self.assertEqual(
+                models.post_image_upload_to(self.post, "cover.png"),
+                f"custom/{self.post.slug}/cover.png",
+            )
+
+    def test_post_image_upload_to_supports_strftime_and_default(self) -> None:
+        fixed_now = datetime.datetime(2026, 11, 30, 12, 0, 0)
+        with override_settings(UPLOAD_TO="blog/%Y/%m"), mock.patch("kioblog.models.datetime.datetime") as mock_dt:
+            mock_dt.now.return_value = fixed_now
+            self.assertEqual(models.post_image_upload_to(self.post, "cover.png"), "blog/2026/11/cover.png")
+
+        with override_settings():
+            del settings.UPLOAD_TO
+            self.assertEqual(models.post_image_upload_to(self.post, "cover.png"), "kioblog/cover.png")
+
+    def test_post_image_field_generate_filename_uses_host_upload_to(self) -> None:
+        field = models.Post._meta.get_field("image")
+        with override_settings(UPLOAD_TO="otro_valor"):
+            self.assertEqual(field.generate_filename(self.post, "cover.png"), os.path.join("otro_valor", "cover.png"))

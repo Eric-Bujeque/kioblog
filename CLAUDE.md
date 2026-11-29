@@ -24,7 +24,7 @@ pre-commit install                      # once per clone, to run the hooks on co
 
 CI is GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)), on every push and PR, with three jobs: **lint** (runs the pre-commit hooks), **test** (`manage.py test -v 2`), and **package** (builds the sdist/wheel, `twine check`, and asserts templates/static/migrations are actually inside the wheel — MANIFEST.in omissions have shipped broken releases before). Everything runs on **Python 3.10**: `requirements.txt` pins Django 3.2, which supports no higher. Raising the Python version means bumping Django first.
 
-Note CI deliberately does **not** run `makemigrations --check` — the stale `Page` model (see the migration note below) would fail it.
+The test suite (`kioblog/tests/test_migrations.py`) verifies `makemigrations kioblog --check --dry-run` (including with custom host `UPLOAD_TO` values), so CI catches missing migrations during `manage.py test`.
 
 ## Architecture
 
@@ -48,7 +48,7 @@ The app is deliberately small; the pieces that matter span several files:
 
 - **The admin editor is django-markdownx.** `PostAdmin` in [admin.py](kioblog/admin.py) subclasses `MarkdownxModelAdmin`, which only swaps in the markdown widget for `MarkdownxField` (not plain `TextField`) — that's why `Post.content` is declared as `MarkdownxField`, not `TextField`. The dev project sets `MARKDOWNX_MARKDOWNIFY_FUNCTION = 'kioblog.markdown.render.render_markdown'` so the admin live-preview matches the public render (same code chrome + toc). Consumers need `markdownx` in `INSTALLED_APPS` and its URLs included. **Gotcha:** `markdownx.urls` is mounted inside `kioblog/urls.py` (under the blog's own prefix, since kioblog doesn't know where it'll be mounted), but the client-side JS always POSTs to the site-absolute `MARKDOWNX_URLS_PATH` (default `/markdownx/markdownify/`) and `MARKDOWNX_UPLOAD_URLS_PATH` (default `/markdownx/upload/`, used when dragging an image into the editor). Any consumer must set both to `<their-prefix>/markdownx/markdownify/` and `<their-prefix>/markdownx/upload/` or the live preview / image upload 404s silently in the browser console.
 
-- **Migration note:** `published` was added with `default=timezone.now`, then a data migration ([0005_backfill_published.py](kioblog/migrations/0005_backfill_published.py)) backfills it from the legacy `created` date so existing rows keep their real order. A stale `Page` model (created in `0001`, long removed from `models.py`) still lingers in migration state — `makemigrations` will offer to delete it; that deletion is **intentionally not bundled** into the feature migrations.
+- **Migration note:** `published` was added with `default=timezone.now`, then a data migration ([0005_backfill_published.py](kioblog/migrations/0005_backfill_published.py)) backfills it from the legacy `created` date so existing rows keep their real order. The legacy `Page` model (created in `0001` and removed from `models.py`) is deleted in [0012_delete_page_and_post_image_upload_to.py](kioblog/migrations/0012_delete_page_and_post_image_upload_to.py), which also switches `Post.image` to the callable `post_image_upload_to` so consumer `UPLOAD_TO` overrides never trigger pending migrations.
 
 ## Templates & static (the re-skin contract)
 
