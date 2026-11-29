@@ -1,5 +1,6 @@
 from django.contrib.syndication.views import Feed
 from django.urls import reverse
+from django.utils.html import escape
 
 from kioblog import models
 
@@ -31,7 +32,10 @@ class PostFeed(Feed):
         return item.title
 
     def item_description(self, item):
-        return item.display_excerpt
+        # RSS <description> is parsed as HTML after XML decoding, whereas
+        # display_excerpt is plain text with entities already unescaped.
+        # HTML-escape it here so literal markup/entities render as text.
+        return escape(item.display_excerpt)
 
     def item_link(self, item):
         return reverse("kioblog-post", kwargs={"slug": item.slug})

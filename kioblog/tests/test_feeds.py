@@ -1,3 +1,5 @@
+import xml.etree.ElementTree as ET
+
 from django.urls import reverse
 
 from kioblog import models
@@ -36,3 +38,13 @@ class PostFeedTests(base.BaseTestCase):
         content = self.client.get(reverse("kioblog-feed")).content.decode()
         self.assertIn("<title>My Blog</title>", content)
         self.assertIn("Posts about things.", content)
+
+    def test_feed_html_escapes_plain_text_excerpts(self) -> None:
+        self.post.excerpt = ""
+        self.post.content = "AT&T sells `<x>` gadgets."
+        self.post.save()
+
+        response = self.client.get(reverse("kioblog-feed"))
+        root = ET.fromstring(response.content)
+        description = root.findtext("./channel/item/description")
+        self.assertEqual(description, "AT&amp;T sells &lt;x&gt; gadgets.")
